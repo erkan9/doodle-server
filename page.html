@@ -1,0 +1,84 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Doodle</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0b0f1a;color:#e0e6ef;margin:0;padding:16px;text-align:center}
+h2{margin:6px 0 2px}
+.sub{color:#8d99ae;font-size:14px;margin-bottom:10px}
+canvas{width:100%;max-width:512px;aspect-ratio:2/1;image-rendering:pixelated;border:6px solid #1d3557;border-radius:10px;touch-action:none;background:#05070d;box-sizing:border-box}
+.row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin:10px auto;max-width:512px}
+button{padding:10px 14px;font-size:15px;border:0;border-radius:10px;background:#2b2d42;color:#e0e6ef}
+button.on{background:#4cc9f0;color:#0b0f1a}
+#send{background:#ff6b8b;color:#fff;font-weight:600;padding:14px 28px;font-size:17px}
+input{padding:9px;border-radius:8px;border:1px solid #444;background:#151a28;color:#e0e6ef}
+#status{font-size:14px;color:#8d99ae;min-height:20px}
+#reply{font-size:16px;color:#ff9eb5;min-height:22px}
+#err{color:#ff6b6b;font-size:13px;min-height:16px;margin-top:8px}
+#banner{display:none;max-width:480px;margin:10px auto;padding:14px;border-radius:12px;background:#ff6b8b;color:#fff;font-size:18px;font-weight:600}
+</style></head><body>
+<h2>Doodle for <span id="me">...</span></h2>
+<div class="sub">Draw below. The top strip shows yellow on the real screen.</div>
+<canvas id="c" width="128" height="64"></canvas>
+<div class="row">
+<button id="p1" onclick="setPen(1)">Thin</button><button id="p2" class="on" onclick="setPen(2)">Medium</button><button id="p3" onclick="setPen(4)">Thick</button>
+<button id="er" onclick="toggleErase()">Eraser</button><button onclick="clearAll()">Clear</button>
+</div>
+<div class="row"><input id="txt" maxlength="20" placeholder="Add text"><button onclick="addText()">Add</button></div>
+<div class="row"><input id="who" maxlength="16" placeholder="Your name (optional)"></div>
+<button id="send" onclick="send()">Send &#10084;</button>
+<div id="banner"></div><div id="err"></div><p id="status"></p><p id="reply"></p>
+<script>
+const W=128,H=64,K=new URLSearchParams(location.search).get('k')||'';
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),err=document.getElementById('err'),who=document.getElementById('who');
+let px=new Uint8Array(W*H),pen=2,erase=false,last=null,prevRid=null,actx=null;
+document.addEventListener('pointerdown',()=>{try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state=='suspended')actx.resume()}catch(e){}});
+function beep(){try{if(!actx)return;[0,0.25].forEach((t,i)=>{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=i?1046:784;g.gain.setValueAtTime(0.25,actx.currentTime+t);g.gain.exponentialRampToValueAtTime(0.001,actx.currentTime+t+0.2);o.connect(g).connect(actx.destination);o.start(actx.currentTime+t);o.stop(actx.currentTime+t+0.22)})}catch(e){}}
+let flashT=null;
+function alertReply(st){
+  const b=document.getElementById('banner');b.textContent=`${st.me} replied ${EMO[st.reply]||st.reply}`;b.style.display='block';
+  beep();try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}
+  try{if('Notification' in window&&Notification.permission==='granted')new Notification(`${st.me} replied ${EMO[st.reply]||st.reply}`,{body:'Reply to your doodle'})}catch(e){}
+  clearInterval(flashT);let n=0;const t0=document.title;flashT=setInterval(()=>{document.title=(n++%2)?t0:'\uD83D\uDC8C New reply!';if(n>12){clearInterval(flashT);document.title=t0}},700);
+  setTimeout(()=>{b.style.display='none'},8000);
+}
+const EMO={'Heart':'\u2764\uFE0F','Haha':'\uD83D\uDE02','Kiss':'\uD83D\uDE18','Miss you':'\uD83E\uDD7A'};
+try{who.value=localStorage.getItem('who')||''}catch(e){}
+who.oninput=()=>{err.textContent='';try{localStorage.setItem('who',who.value)}catch(e){}};
+if(!K)err.textContent='This link is missing the secret key';
+function paint(){const im=ctx.createImageData(W,H);for(let i=0;i<W*H;i++){const y=Math.floor(i/W);const c=px[i]?(y<16?[255,214,10]:[76,201,240]):[5,7,13];im.data[i*4]=c[0];im.data[i*4+1]=c[1];im.data[i*4+2]=c[2];im.data[i*4+3]=255}ctx.putImageData(im,0,0)}
+function dot(x,y){const h=Math.floor(pen/2);for(let dy=0;dy<pen;dy++)for(let dx=0;dx<pen;dx++){const X=x+dx-h,Y=y+dy-h;if(X>=0&&X<W&&Y>=0&&Y<H)px[Y*W+X]=erase?0:1}}
+function line(a,b){let dx=Math.abs(b.x-a.x),dy=-Math.abs(b.y-a.y),sx=a.x<b.x?1:-1,sy=a.y<b.y?1:-1,e=dx+dy,x=a.x,y=a.y;for(;;){dot(x,y);if(x==b.x&&y==b.y)break;const e2=2*e;if(e2>=dy){e+=dy;x+=sx}if(e2<=dx){e+=dx;y+=sy}}}
+function pos(ev){const r=cv.getBoundingClientRect();return{x:Math.floor((ev.clientX-r.left-cv.clientLeft)/cv.clientWidth*W),y:Math.floor((ev.clientY-r.top-cv.clientTop)/cv.clientHeight*H)}}
+cv.onpointerdown=ev=>{err.textContent='';cv.setPointerCapture(ev.pointerId);last=pos(ev);dot(last.x,last.y);paint()};
+cv.onpointermove=ev=>{if(!last)return;const p=pos(ev);line(last,p);last=p;paint()};
+cv.onpointerup=cv.onpointercancel=()=>{last=null};
+function setPen(n){pen=n;erase=false;['p1','p2','p3'].forEach((id,i)=>document.getElementById(id).className=[1,2,4][i]==n?'on':'');document.getElementById('er').className=''}
+function toggleErase(){erase=!erase;document.getElementById('er').className=erase?'on':''}
+function clearAll(){px.fill(0);paint()}
+function addText(){const el=document.getElementById('txt'),t=el.value.trim();if(!t)return;const o=document.createElement('canvas');o.width=W;o.height=H;const c=o.getContext('2d');c.fillStyle='#fff';c.font='bold 14px sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText(t,W/2,40,W-4);const d=c.getImageData(0,0,W,H).data;for(let i=0;i<W*H;i++)if(d[i*4+3]>128)px[i]=1;el.value='';paint()}
+function toHex(){let s='';for(let y=0;y<H;y++)for(let b=0;b<16;b++){let v=0;for(let k=0;k<8;k++)if(px[y*W+b*8+k])v|=128>>k;s+=v.toString(16).padStart(2,'0')}return s}
+function fromHex(h){for(let y=0;y<H;y++)for(let b=0;b<16;b++){const v=parseInt(h.substr((y*16+b)*2,2),16);for(let k=0;k<8;k++)px[y*W+b*8+k]=(v&(128>>k))?1:0}}
+function ago(s){if(s<60)return 'just now';if(s<3600)return Math.floor(s/60)+' min ago';if(s<86400)return Math.floor(s/3600)+'h ago';return Math.floor(s/86400)+'d ago'}
+function show(st){
+  if(prevRid!==null&&st.reply&&st.rid&&st.rid!==prevRid)alertReply(st);
+  prevRid=st.rid||0;
+  document.getElementById('me').textContent=st.me;
+  document.getElementById('status').textContent=st.has?`Last doodle from ${st.from}${st.ago>=0?' \u00B7 '+ago(st.ago):''} \u00B7 ${st.seen?'\u2713 Seen':'Delivered'}`:'No doodles yet';
+  document.getElementById('reply').textContent=st.reply?`${st.me} replied ${EMO[st.reply]||st.reply}${st.replyAgo>=0?' \u00B7 '+ago(st.replyAgo):''}`:'';
+}
+async function load(){if(!K)return;try{const r=await fetch('/state?k='+encodeURIComponent(K));if(r.ok)show(await r.json())}catch(e){}}
+async function send(){
+  const n=who.value.trim();
+  if(!px.some(v=>v)){err.textContent='Draw something first';return}
+  try{if('Notification' in window&&Notification.permission==='default')Notification.requestPermission()}catch(e){}
+  const b=document.getElementById('send');b.disabled=true;b.textContent='Sending...';
+  try{
+    const r=await fetch('/draw',{method:'POST',body:new URLSearchParams({k:K,by:n,d:toHex()})});
+    if(r.status==403)err.textContent='This link is missing the secret key';
+    else if(!r.ok)err.textContent='Could not send, try again';
+    else{show(await r.json());err.textContent=''}
+  }catch(e){err.textContent='Could not reach the board'}
+  b.disabled=false;b.innerHTML='Send &#10084;';
+}
+(async()=>{if(K){try{const r=await fetch('/img?k='+encodeURIComponent(K));if(r.ok){const h=await r.text();if(h.length==2048)fromHex(h)}}catch(e){}}paint();load()})();
+setInterval(load,3000);
+</script></body></html>
