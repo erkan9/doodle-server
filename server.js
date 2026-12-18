@@ -21,7 +21,9 @@ const PAGE = fs.readFileSync(path.join(__dirname, "page.html"), "utf8");
 // the ESP32 keeps its own copy of the last doodle.
 const state = {
   id: "0",          // millisecond timestamp of the latest doodle
-  hex: "",          // 2048 hex chars = 128x64 pixels
+  hex: "",          // 2048 hex chars per frame (128x64 pixels), up to 4 frames
+  frames: 0,
+  ms: 400,          // animation speed, milliseconds per frame
   from: "",
   at: 0,
   seen: true,
@@ -47,6 +49,7 @@ function stateJson() {
     reply: state.reply,
     replyAgo: state.reply ? secsAgo(state.replyAt) : -1,
     rid: state.replyAt ? Math.floor(state.replyAt / 1000) : 0,
+    frames: state.hex ? state.frames : 0,
   };
 }
 
@@ -61,7 +64,7 @@ function readBody(req) {
     let data = "";
     req.on("data", (c) => {
       data += c;
-      if (data.length > 20000) req.destroy();
+      if (data.length > 40000) req.destroy();
     });
     req.on("end", () => resolve(new URLSearchParams(data)));
     req.on("error", () => resolve(new URLSearchParams()));
@@ -98,8 +101,10 @@ const server = http.createServer(async (req, res) => {
   if (p === "/img") return send(res, 200, state.hex, "text/plain");
   if (p === "/draw" && req.method === "POST") {
     const d = (body.get("d") || "").toLowerCase();
-    if (!/^[0-9a-f]{2048}$/.test(d)) return send(res, 400, { error: "data" });
+    if (!/^(?:[0-9a-f]{2048}){1,4}$/.test(d)) return send(res, 400, { error: "data" });
     state.hex = d;
+    state.frames = d.length / 2048;
+    state.ms = Math.min(2000, Math.max(100, parseInt(body.get("ms"), 10) || 400));
     state.from = cleanName(body.get("by"));
     state.at = now();
     state.id = String(state.at);
@@ -113,7 +118,7 @@ const server = http.createServer(async (req, res) => {
   if (p === "/device/poll") {
     const since = q.get("since") || "0";
     if (state.hex && state.id !== since) {
-      return send(res, 200, { id: state.id, from: state.from, d: state.hex });
+      return send(res, 200, { id: state.id, from: state.from, n: state.frames, ms: state.ms, d: state.hex });
     }
     return send(res, 200, { id: state.id });
   }
